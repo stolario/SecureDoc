@@ -1041,7 +1041,12 @@ body.bg-dim-sides::after {
 .editor img.img-selected { outline: 2px solid var(--accent); }
 .editor math { font-size: 1.12em; white-space: normal; }
 .editor math[display="block"] { display: block; margin: 12px 0; text-align: center; }
-.editor table.doc-table { border-collapse: separate; border-spacing: 0; margin: 10px 0; overflow: hidden; }
+/* A pasted table carries the source page's own pixel width (Chrome writes the computed
+   width inline when a table is copied), and Word brings column geometry the same way. Those
+   numbers belong to another page: left alone a 734px table spilled past the 676px sheet. The
+   width is kept, since it holds the column proportions, but the sheet is the limit, exactly as
+   for an image. */
+.editor table.doc-table { border-collapse: separate; border-spacing: 0; margin: 10px 0; overflow: hidden; max-width: 100%; }
 .editor table.doc-table td {
     border: 1px solid #b9c0c8;
     padding: 6px 10px;

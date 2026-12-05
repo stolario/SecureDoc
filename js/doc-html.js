@@ -316,10 +316,17 @@ window.DocHtml = (function () {
         return !paste && lengths(v, 2000);
     }
 
-    // An image's size (the resize handle writes width + height:auto); table geometry from Word.
+    // An image's size: the resize handle writes width + height:auto, and that is the document's
+    // own geometry. A table's is not. Nothing in the editor sets a table, cell or column width;
+    // such a declaration only ever arrives on paste, as the pixel width the source page happened
+    // to have (Chrome serializes the computed width of a copied table), and inside the sheet it is
+    // simply wrong: a 734px table spills out of a 676px page, and CSS cannot clamp it back when
+    // the paste nests it in a cell whose own width that number then dictates. So the size is
+    // dropped wherever it is found and the table lays itself out to the page, as one built here
+    // does. The stored document is cleaned the same way on open, which repairs files already saved
+    // with such a paste.
     function size(v, tag) {
-        return (tag === 'img' || tag === 'table' || tag === 'td' || tag === 'th' || tag === 'col')
-            && (v === 'auto' || lengthWithin(v, 10000));
+        return tag === 'img' && (v === 'auto' || lengthWithin(v, 10000));
     }
 
     // Declarations are read as written, not through CSSOM: a shorthand holding var() reads back as
