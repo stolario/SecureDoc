@@ -635,6 +635,14 @@
                 'error');
         }
     });
+    // Pressing the button must not take the focus off the field. It did, and the blur handler
+    // above then put the "word N isn't in the word list" note under the field between mousedown
+    // and mouseup: the card is centred in the page, so growing by that one line lifted everything
+    // above the note — this button with it — about 25px out from under the pointer. The mouseup
+    // landed on the textarea, no click event was ever produced, and Show did nothing: reliably
+    // after a typo, never without one, which is what made it look intermittent. Keeping the caret
+    // in the field is also what a reveal toggle should do — the words stay where they were typed.
+    $('phrase-show').addEventListener('mousedown', function (e) { e.preventDefault(); });
     $('phrase-show').addEventListener('click', function () {
         setPhraseShown(this.getAttribute('aria-pressed') !== 'true');
     });
