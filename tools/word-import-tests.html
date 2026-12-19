@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="UTF-8">
+<title>SecureDoc | Preserve inline drawings and paragraph structure on DOCX import</title>
+<style>
+    body { font: 16px/1.5 system-ui; margin: 2rem; }
+    .pass { color: #14593a; }
+    .fail { color: #912018; font-weight: bold; }
+</style>
+<h1>Preserve inline drawings and paragraph structure on DOCX import</h1>
+<p id="summary">Running…</p>
+<ol id="results"></ol>
+<script src="../js/byte-utils.js"></script>
+<script src="../js/zip.js"></script>
+<script src="../js/import.js"></script>
+<script>
+'use strict';
+(async function () {
+    let failed = 0;
+    function check(id, label, actual, expected) {
+        const item = document.createElement('li');
+        const ok = JSON.stringify(actual) === JSON.stringify(expected);
+        item.className = ok ? 'pass' : 'fail';
+        item.textContent = label;
+        if (!ok) {
+            item.textContent += ' | expected ' + JSON.stringify(expected) + ' | got ' + JSON.stringify(actual);
+            failed++;
+        }
+        document.getElementById('results').appendChild(item);
+    }
+    // Minimal OOXML fragments for the importer. No downloads or build step.
+    const pkg = 'http://schemas.openxmlformats.org/package/2006/relationships';
+    const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const open = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ' +
+        'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:f="urn:future" ' +
+        'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" ' +
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="' + rel + '" ' +
+        'xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" ' +
+        'xmlns:v="urn:schemas-microsoft-com:vml"><w:body>';
+    const samples = {
+        picture: '<w:p><w:r><w:t>Left</w:t><w:drawing><pic:pic><a:blip r:embed="img"/></pic:pic></w:drawing><w:t>Right</w:t></w:r></w:p>',
+        paragraphs: '<w:tbl><w:tr><w:tc><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>First</w:t></w:r></w:p>' +
+            '<w:p/><w:p><w:r><w:t>Last</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+        tracked: '<w:tbl><w:tr><w:trPr><w:del w:id="1" w:author="Test"/></w:trPr><w:tc><w:p><w:r><w:t>Old</w:t></w:r></w:p></w:tc></w:tr>' +
+            '<w:tr><w:tc><w:p><w:r><w:t>New</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+        alternate: '<w:p><mc:AlternateContent><mc:Choice Requires="f"><w:r><w:t>Future</w:t></w:r></mc:Choice>' +
+            '<mc:Fallback><w:r><w:t>Visible</w:t></w:r></mc:Fallback></mc:AlternateContent></w:p>',
+        spaces: '<w:p><w:r><w:tab/><w:t>&#160;</w:t></w:r></w:p>',
+        // Word writes a grouped picture as a wpg Choice with a VML fallback the importer cannot read.
+        group: '<w:p><w:r><mc:AlternateContent><mc:Choice Requires="wpg"><w:drawing><wpg:wgp>' +
+            '<pic:pic><a:blip r:embed="img"/></pic:pic></wpg:wgp></w:drawing></mc:Choice>' +
+            '<mc:Fallback><w:pict><v:group><v:shape><v:imagedata r:id="img"/></v:shape></v:group></w:pict>' +
+            '</mc:Fallback></mc:AlternateContent></w:r></w:p>'
+    };
+    const docs = {};
+    const enc = new TextEncoder();
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    for (const [k,v] of Object.entries(samples)) {
+        const bytes = await Zip.write([
+            {name:'word/document.xml', data:enc.encode(open + v + '</w:body></w:document>')},
+            {name:'word/_rels/document.xml.rels', data:enc.encode('<Relationships xmlns="' + pkg +
+                '"><Relationship Id="img" Target="media/a.png" Type="' + rel + '/image"/></Relationships>')},
+            {name:'word/media/a.png', data:Uint8Array.from(atob(png), c => c.charCodeAt(0))}
+        ]);
+        const doc=await Importer.importFile(new Blob([bytes]), k+'.docx');
+        const dom=new DOMParser().parseFromString(doc.content,'text/html').body;
+        docs[k]=dom;
+    }
+    const pic=docs.picture;
+    pic.querySelector('img')?.replaceWith('[IMG]');
+    check(13,'DOCX mixed run retains drawing order',pic.textContent,'Left[IMG]Right');
+    check(14,'DOCX cell paragraphs retain layout',Array.from(docs.paragraphs.querySelectorAll('td > p'),p=>
+        [p.textContent,p.style.textAlign]),[['First','center'],['',''],['Last','']]);
+    check(15,'DOCX tracked deletion of an entire row',docs.tracked.textContent,'New');
+    check(16,'DOCX compatibility fallback selected exactly once',docs.alternate.textContent,'Visible');
+    check(17,'DOCX whitespace-only run is real content',docs.spaces.textContent,'\t\u00a0');
+    check('17b','DOCX grouped picture in a wpg Choice is imported once',
+        docs.group.querySelectorAll('img[data-media-id]').length,1);
+    const n = document.querySelectorAll('#results li').length;
+    const summary = document.getElementById('summary');
+    summary.textContent = (n - failed) + ' passed, ' + failed + ' failed';
+    summary.dataset.failed = failed;
+})().catch(err => {
+    document.getElementById('summary').textContent = String(err);
+    throw err;
+});
+</script>
+</html>

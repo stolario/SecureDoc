@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="UTF-8">
+<title>SecureDoc | Edit merged tables by logical row and column</title>
+<style>
+    body { font: 16px/1.5 system-ui; margin: 2rem; }
+    .pass { color: #14593a; }
+    .fail { color: #912018; font-weight: bold; }
+</style>
+<h1>Edit merged tables by logical row and column</h1>
+<p id="summary">Running…</p>
+<ol id="results"></ol>
+<div><div contenteditable="true" id="editor"></div></div>
+<script src="../js/doc-html.js"></script>
+<script src="../js/editor-core.js"></script>
+<script>
+'use strict';
+(async function () {
+    let failed = 0;
+    function check(id, label, actual, expected) {
+        const item = document.createElement('li');
+        const ok = JSON.stringify(actual) === JSON.stringify(expected);
+        item.className = ok ? 'pass' : 'fail';
+        item.textContent = label;
+        if (!ok) {
+            item.textContent += ' | expected ' + JSON.stringify(expected) + ' | got ' + JSON.stringify(actual);
+            failed++;
+        }
+        document.getElementById('results').appendChild(item);
+    }
+    Editor.init(document.querySelector("#editor"));
+    const root = document.querySelector('#editor');
+    const one = (selector) => root.querySelector(selector);
+    const rows = () => one('table') ? Array.from(one('table').rows, r =>
+        Array.from(r.cells, c=> c.textContent+(c.colSpan>1?'×'+c.colSpan:'')+
+                    (c.rowSpan>1?'↓'+c.rowSpan:''))) : [];
+    function edit(html, target, method) {
+        Editor.load('<table>'+html+'</table>');
+        const cell = Array.from(root.querySelectorAll('td,th')).find(c=>c.textContent===target);
+        if (!cell) throw new Error('test setup: no cell '+target);
+        window.getSelection().collapse(cell.querySelector('p') || cell,0);
+        Editor[method](true);
+        const saved=Editor.serialize();
+        Editor.load(saved);
+        return rows();
+    }
+    const head='<tr><th colspan="2">H</th></tr>';
+    const pair='<tr><td>A</td><td>B</td></tr>';
+    const vertical='<tr><td rowspan="2">A</td><td>B</td></tr><tr><td>C</td></tr>';
+    check(1,'single header is not a one-column table',edit(head+pair,'B','deleteColumn'),[['H'],['A']]);
+    check(2,'partial deletion preserves a merged cell',edit(
+        '<tr><td>A</td><td>B</td><td>C</td></tr><tr><td>D</td><td colspan="2">E</td></tr>',
+        'B','deleteColumn'),[['A','C'],['D','E']]);
+    check(3,'earlier rowspan shifts the target column',edit(vertical,'C','deleteColumn'),[['A↓2'],[]]);
+    edit('<tr><td><table><tr><td>X</td><td>Y</td></tr></table></td><td>B</td></tr>','B','deleteColumn');
+    check(4,'inner table is a different edit scope',one('table table')?.textContent,'XY');
+    check(5,'insertion inside a spanning header',edit(head+pair,'A','addColumn'),[['H×3'],['A','','B']]);
+    check(6,'inserted row covers logical width',edit(head+pair,'H','addRow'),[['H×2'],['',''],['A','B']]);
+    check(7,'deleting through an older rowspan must shorten it',edit(vertical+
+        '<tr><td>D</td><td>E</td></tr>','C','deleteRow'),[['A','B'],['D','E']]);
+    check(8,'rowspan anchor must survive in next row',edit(vertical,'B','deleteRow'),[['A','C']]);
+    const n = document.querySelectorAll('#results li').length;
+    const summary = document.getElementById('summary');
+    summary.textContent = (n - failed) + ' passed, ' + failed + ' failed';
+    summary.dataset.failed = failed;
+})().catch(err => {
+    document.getElementById('summary').textContent = String(err);
+    throw err;
+});
+</script>
+</html>

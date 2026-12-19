@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="UTF-8">
+<title>SecureDoc | Keep formula boundaries and group fractions before scripts</title>
+<style>
+    body { font: 16px/1.5 system-ui; margin: 2rem; }
+    .pass { color: #14593a; }
+    .fail { color: #912018; font-weight: bold; }
+</style>
+<h1>Keep formula boundaries and group fractions before scripts</h1>
+<p id="summary">Running…</p>
+<ol id="results"></ol>
+<script src="../js/doc-html.js"></script>
+<script>
+'use strict';
+(async function () {
+    let failed = 0;
+    function check(id, label, actual, expected) {
+        const item = document.createElement('li');
+        const ok = JSON.stringify(actual) === JSON.stringify(expected);
+        item.className = ok ? 'pass' : 'fail';
+        item.textContent = label;
+        if (!ok) {
+            item.textContent += ' | expected ' + JSON.stringify(expected) + ' | got ' + JSON.stringify(actual);
+            failed++;
+        }
+        document.getElementById('results').appendChild(item);
+    }
+    const paste = s=>DocHtml.pasteAction({items:[],getData:t=>t==='text/plain'?s:''}).text;
+    const multi='$$x$$ and $$y$$';
+    check(18,'two separate formulas are not a single formula',paste(multi),multi);
+    check(19,'a power on a fraction applies to the whole quotient',paste('$$\\frac{2}{3}^{2}$$'),'((2)/(3))²');
+    check(20,'a named Greek symbol followed by a subscript',paste('$$\\alpha_i+\\pi2$$'),'α_i+π2');
+    check('20b', 'do not convert a prefix of an unknown command',paste('$$\\alphabeta$$'),'\\alphabeta');
+    const n = document.querySelectorAll('#results li').length;
+    const summary = document.getElementById('summary');
+    summary.textContent = (n - failed) + ' passed, ' + failed + ' failed';
+    summary.dataset.failed = failed;
+})().catch(err => {
+    document.getElementById('summary').textContent = String(err);
+    throw err;
+});
+</script>
+</html>

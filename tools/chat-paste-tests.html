@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>SecureDoc — ChatGPT paste checks</title>
+<link rel="stylesheet" href="../css/style.css">
+<style>
+    body { padding: 24px; height: auto; overflow: auto; }
+    #results { margin-bottom: 24px; }
+    .pass { color: #14593a; }
+    .fail { color: #912018; font-weight: bold; }
+    #editor { min-height: 280px; }
+</style>
+</head>
+<body>
+<h1>ChatGPT conversation paste</h1>
+<p id="summary">running…</p>
+<ol id="results"></ol>
+<div><div id="editor" class="editor" contenteditable="true"><p><br></p></div></div>
+<script src="../js/doc-html.js"></script>
+<script src="../js/chat-paste.js"></script>
+<script src="../js/chat-copy.js"></script>
+<script src="../js/editor-core.js"></script>
+<script src="../js/byte-utils.js"></script>
+<script src="../js/zip.js"></script>
+<script src="../js/sdoc.js"></script>
+<script>
+(async function () {
+    'use strict';
+    let passed = 0, failed = 0;
+    const results = document.getElementById('results');
+    async function test(name, fn) {
+        const item = document.createElement('li');
+        try {
+            await fn();
+            item.className = 'pass';
+            item.textContent = name;
+            passed++;
+        } catch (err) {
+            item.className = 'fail';
+            item.textContent = name + ' — ' + err.message;
+            failed++;
+        }
+        results.appendChild(item);
+    }
+    function ok(value, message) {
+        if (!value) { throw new Error(message || 'expected true'); }
+    }
+    function eq(actual, expected, message) {
+        if (actual !== expected) { throw new Error((message || 'value') + ': expected ' + expected + ', got ' + actual); }
+    }
+    function turn(role, markup) {
+        return '<article data-turn="' + role + '"><h5 class="sr-only">' +
+            (role === 'user' ? 'You said:' : 'ChatGPT said:') + '</h5>' +
+            '<div data-message-author-role="' + role + '">' +
+            (role === 'user' ? '<div class="user-message-bubble-color"><div class="whitespace-pre-wrap">' : '<div class="markdown prose"><div>') +
+            markup + '</div></div></div><div role="toolbar"><button>Copy</button></div></article>';
+    }
+    function parse(html) {
+        return new DOMParser().parseFromString(html, 'text/html').body;
+    }
+    function outerCell(root) {
+        const table = root.querySelector('table.doc-table[data-radius="6"]');
+        ok(table, 'rounded conversation table missing');
+        const cell = table.rows[0].cells[0];
+        eq(cell.style.backgroundColor, 'rgb(250, 250, 250)', 'conversation fill');
+        return cell;
+    }
+    function questionCells(root) {
+        const cells = Array.from(outerCell(root).querySelectorAll(':scope > blockquote > blockquote > table > tbody > tr > td'));
+        cells.forEach(function (cell) {
+            eq(cell.style.backgroundColor, 'rgb(242, 242, 242)', 'user fill');
+            const quote = cell.closest('table').parentElement;
+            eq(quote.style.marginLeft, '40px', 'inner indent');
+            eq(quote.parentElement.style.marginLeft, '40px', 'outer indent');
+        });
+        return cells;
+    }
+    const conversation = turn('user', 'First question') + turn('assistant', '<p>First answer</p>') +
+        turn('user', 'Second question') + turn('assistant', '<p>Second answer</p>');
+    const fullChatTexts = Array.from({ length: 50 }, function (_, i) {
+        return ['Question ' + (i + 1), 'Answer ' + (i + 1)];
+    }).flat();
+    const fullChat = '<header>Page header</header><nav><div class="markdown">Sidebar text</div></nav><main>' +
+        fullChatTexts.map(function (message, i) {
+            return turn(i % 2 ? 'assistant' : 'user', '<p>' + message + '</p>');
+        }).join('') + '</main><footer><div class="markdown">Page footer</div></footer>';
+    function wholeChatSequence(root) {
+        return Array.from(outerCell(root).children).map(function (block) {
+            return block.textContent.trim();
+        }).filter(Boolean).join('|');
+    }
+    const rich = turn('user', 'What is <b>important</b>?<br>And why?') + turn('assistant',
+        '<h2>Answer</h2><p style="font-family: Arial; color: red">One <strong>bold</strong> and <em>italic</em> ' +
+        '<a href="https://example.com">link</a>.</p><ol start="3"><li>List item</li></ol>' +
+        '<pre><div><div>java<button>Copy code</button></div><div><code>int x = 1;\n    x++;</code></div></div></pre>' +
+        '<p><span class="katex"><span class="katex-mathml"><math><mfrac><mi>a</mi><mi>b</mi></mfrac></math></span>' +
+        '<span class="katex-html" aria-hidden="true">duplicate</span></span></p>' +
+        '<table><tbody><tr><td>A</td><td>B</td></tr></tbody></table>' +
+        '<p><a href="javascript:alert(1)" onclick="alert(2)">unsafe</a>' +
+        '<img src="https://example.invalid/image.png" onerror="alert(3)"><script>evil()<\/script></p>');
+
+    await test('browser selection: four turns match the sample layout', function () {
+        const root = parse(DocHtml.paste(conversation));
+        const cell = outerCell(root);
+        const questions = questionCells(root);
+        eq(questions.length, 2);
+        eq(questions[0].textContent, 'First question');
+        eq(questions[1].textContent, 'Second question');
+        const answers = Array.from(cell.querySelectorAll(':scope > p')).filter(function (p) { return p.textContent.trim(); });
+        eq(answers.map(function (p) { return p.textContent; }).join('|'), 'First answer|Second answer');
+        eq(answers[0].style.fontFamily.replace(/["']/g, ''), 'Roboto Serif');
+        eq(questions[0].querySelector('p').style.fontFamily.replace(/["']/g, ''), 'Roboto Serif');
+        eq(cell.querySelectorAll(':scope > p > br').length, 3, 'blank lines between turns');
+        ok(root.lastElementChild.matches('p') && root.lastElementChild.querySelector('br'), 'caret paragraph');
+        ok(!root.textContent.includes('You said:') && !root.textContent.includes('Copy'));
+    });
+    await test('rich content survives; unsafe markup and ChatGPT UI do not', function () {
+        const root = parse(DocHtml.paste(rich));
+        const cell = outerCell(root);
+        eq(questionCells(root).length, 1);
+        ok(cell.querySelector('h2,strong,em,ol,math,mfrac'));
+        eq(cell.querySelector('strong').textContent, 'bold');
+        eq(cell.querySelector('em').textContent, 'italic');
+        eq(cell.querySelector('ol').getAttribute('start'), '3');
+        eq(cell.querySelector('a').getAttribute('href'), 'https://example.com/');
+        eq(cell.querySelector('pre').textContent, 'int x = 1;\n    x++;');
+        ok(cell.querySelector('math mfrac'), 'MathML fraction');
+        ok(cell.querySelector(':scope > table'), 'answer table');
+        ok(!cell.querySelector('script,img,[onclick],[onerror],a[href^="javascript:"]'));
+        ok(!cell.textContent.includes('duplicate') && !cell.textContent.includes('Copy code'));
+        ok(!root.innerHTML.includes('font-family: Arial'));
+    });
+    await test('one-chat bookmark: extract all 100 turns from a full page in order', function () {
+        const doc = new DOMParser().parseFromString(fullChat, 'text/html');
+        const data = ChatCopy.collect(doc);
+        eq(data.count, 100);
+        eq(wholeChatSequence(parse(DocHtml.paste(data.html))), fullChatTexts.join('|'));
+        ok(data.text.startsWith('User:\nQuestion 1\n\nChatGPT:\nAnswer 1'));
+        ok(!data.text.includes('Sidebar text') && !data.text.includes('Page footer'));
+        ok(ChatCopy.address(false).startsWith('javascript:') && ChatCopy.address(true).startsWith('javascript:'));
+    });
+    await test('mixed turn markup: neither the bookmark nor direct paste omits older or newer messages', function () {
+        const html = '<nav><div class="markdown">Sidebar text</div></nav><main>' +
+            turn('user', 'Q1') + turn('assistant', '<p>A1</p>') +
+            '<article data-testid="conversation-turn-3"><h5>Вы сказали:</h5><p>Q2</p></article>' +
+            '<article data-testid="conversation-turn-4"><h6>ChatGPT сказал:</h6><p>A2</p></article>' +
+            '<article data-testid="conversation-turn-5"><div class="user-message-bubble-color">Q3</div></article>' +
+            '<article data-testid="conversation-turn-6"><div class="markdown"><p>A3 <strong>rich</strong></p></div></article>' +
+            '</main><footer><div class="markdown">Page footer</div></footer>';
+        const expected = 'Q1|A1|Q2|A2|Q3|A3 rich';
+        const data = ChatCopy.collect(new DOMParser().parseFromString(html, 'text/html'));
+        eq(data.count, 6, 'bookmark message count');
+        eq(wholeChatSequence(parse(DocHtml.paste(data.html))), expected, 'bookmark message order');
+        eq(wholeChatSequence(parse(DocHtml.paste(html))), expected, 'direct paste message order');
+    });
+    await test('bookmark export keeps rich message content, strips active markup, and excludes UI', function () {
+        const data = ChatCopy.collect(new DOMParser().parseFromString(rich, 'text/html'));
+        eq(data.count, 2);
+        const root = parse(DocHtml.paste(data.html));
+        ok(root.querySelector('math mfrac'));
+        eq(root.querySelector('pre').textContent, 'int x = 1;\n    x++;');
+        eq(root.querySelector('strong').textContent, 'bold');
+        ok(!data.html.includes('javascript:') && !data.html.includes('example.invalid') && !data.html.includes('onerror') && !data.html.includes('<script'));
+        ok(!data.text.includes('Copy code') && !data.text.includes('duplicate'));
+        eq(ChatCopy.collect(new DOMParser().parseFromString(turn('user', 'Q only'), 'text/html')), null);
+    });
+    await test('turn attributes without inner message attributes', function () {
+        const root = parse(DocHtml.paste('<article data-turn="user"><h5>You said:</h5><div>Q</div></article>' +
+            '<article data-turn="assistant"><h6>ChatGPT said:</h6><p>A</p></article>'));
+        eq(questionCells(root)[0].textContent, 'Q');
+        eq(outerCell(root).textContent, 'QA');
+    });
+    await test('selection with only message bubbles and Markdown classes', function () {
+        const root = parse(DocHtml.paste('<div class="user-message-bubble-color">Q</div><div class="markdown prose"><p>A</p></div>'));
+        eq(questionCells(root)[0].textContent, 'Q');
+        eq(outerCell(root).textContent, 'QA');
+    });
+    await test('HTML with speaker headings but without role metadata', function () {
+        const root = parse(DocHtml.paste('<div><h5><span>You said:</span></h5><p>Q</p></div>' +
+            '<div><h6>ChatGPT said:</h6><p>A <strong>rich</strong> answer</p></div>'));
+        eq(questionCells(root)[0].textContent, 'Q');
+        eq(outerCell(root).querySelector('strong').textContent, 'rich');
+    });
+    function textAction(text) {
+        return DocHtml.pasteAction({ getData: function (type) { return type === 'text/plain' ? text : ''; } });
+    }
+    await test('labelled plain text in English, Russian and Ukrainian', function () {
+        ['You said:\nQ\nChatGPT said:\nA', 'Вы сказали:\nQ\nChatGPT сказал:\nA',
+            'Ви сказали:\nQ\nChatGPT відповів:\nA', 'User: Q\nAssistant: A'].forEach(function (text) {
+            const action = textAction(text);
+            eq(action.kind, 'html');
+            const root = parse(DocHtml.paste(action.html));
+            eq(questionCells(root)[0].textContent, 'Q');
+            eq(outerCell(root).textContent, 'QA');
+        });
+    });
+    await test('plain text is escaped, keeps line breaks, and ignores role-like lines inside fenced code', function () {
+        const action = textAction('User: Q <img src="x">\nAssistant:\n```\nUser: literal code\n```\nA\nUser: Next');
+        const root = parse(DocHtml.paste(action.html));
+        eq(questionCells(root).length, 2);
+        eq(questionCells(root)[0].textContent, 'Q <img src="x">');
+        ok(!root.querySelector('img'));
+        ok(outerCell(root).textContent.includes('```\nUser: literal code\n```'));
+    });
+    await test('plain-text labels recover a paste whose HTML has no separate speaker elements', function () {
+        const data = new DataTransfer();
+        data.setData('text/html', '<div>You said:<br>Q<br>ChatGPT said:<br>A</div>');
+        data.setData('text/plain', 'You said:\nQ\nChatGPT said:\nA');
+        eq(outerCell(parse(DocHtml.paste(DocHtml.pasteAction(data).html))).textContent, 'QA');
+    });
+    await test('ordinary HTML, a single ChatGPT response, formulas and unlabelled text use ordinary paste', function () {
+        const ordinary = '<div class="markdown"><p><strong>Not a dialogue</strong></p></div>';
+        eq(DocHtml.paste(ordinary), '<div><p><strong>Not a dialogue</strong></p></div>');
+        ok(!parse(DocHtml.paste(turn('assistant', '<p>Just an answer</p>'))).querySelector('table'));
+        eq(textAction('Unlabelled text').kind, 'text');
+        eq(textAction('$$x^2$$').text, 'x²');
+        eq(textAction('Intro\nUser: Q\nAssistant: A').kind, 'text');
+        const data = new DataTransfer();
+        data.setData('text/html', turn('assistant', '<p>User:</p><p>Q</p><p>Assistant:</p><p>A</p>'));
+        data.setData('text/plain', 'User:\nQ\nAssistant:\nA');
+        ok(!parse(DocHtml.paste(DocHtml.pasteAction(data).html)).querySelector('table'));
+    });
+
+    const editor = document.getElementById('editor');
+    Editor.init(editor);
+    function editorPaste(html) {
+        Editor.load('<p><br></p>');
+        editor.focus();
+        const r = document.createRange();
+        r.selectNodeContents(editor.firstElementChild);
+        r.collapse(true);
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(r);
+        const data = new DataTransfer();
+        data.setData('text/html', html);
+        editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }
+    await test('actual editor paste, Undo/Redo and the caret', function () {
+        editorPaste(conversation);
+        eq(questionCells(editor).length, 2);
+        const stored = Editor.serialize();
+        const root = parse(stored);
+        eq(questionCells(root).length, 2);
+        ok(root.lastElementChild.matches('p'), 'there is a paragraph after the table');
+        document.execCommand('undo');
+        ok(!editor.querySelector('table'), 'Undo removes the whole conversation');
+        document.execCommand('redo');
+        eq(questionCells(editor).length, 2);
+    });
+    await test('whole-page selection: all 50 question/answer pairs, in order, without the page UI', async function () {
+        editorPaste(fullChat);
+        eq(questionCells(editor).length, 50, 'all questions');
+        eq(wholeChatSequence(editor), fullChatTexts.join('|'), 'all 100 messages in chronological order');
+        const blob = await Sdoc.encode({ title: 'Full conversation', content: Editor.serialize(), passphrase: '', media: [] });
+        Editor.load((await Sdoc.decode(blob, '')).content);
+        eq(wholeChatSequence(editor), fullChatTexts.join('|'), 'all messages after reopening');
+    });
+    await test('SDOC encode/decode and reload preserve the whole rich conversation', async function () {
+        editorPaste(rich);
+        ok(editor.querySelector('math mfrac'), 'MathML in the live editor');
+        const stored = Editor.serialize();
+        const blob = await Sdoc.encode({ title: 'Paste test', content: stored, passphrase: '', media: [] });
+        const decoded = await Sdoc.decode(blob, '');
+        eq(decoded.content, stored);
+        Editor.load(decoded.content);
+        eq(questionCells(editor).length, 1);
+        ok(editor.querySelector('math mfrac'), 'MathML after reload');
+        eq(editor.querySelector('pre').textContent, 'int x = 1;\n    x++;');
+        eq(Editor.serialize(), stored, 'stored structure after reload');
+    });
+    const summary = document.getElementById('summary');
+    summary.className = failed ? 'fail' : 'pass';
+    summary.textContent = passed + ' passed, ' + failed + ' failed';
+    summary.setAttribute('data-failed', String(failed));
+})();
+</script>
+</body>
+</html>

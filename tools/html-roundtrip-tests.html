@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="UTF-8">
+<title>SecureDoc | Preserve fonts and blank lines on document round trips</title>
+<style>
+    body { font: 16px/1.5 system-ui; margin: 2rem; }
+    .pass { color: #14593a; }
+    .fail { color: #912018; font-weight: bold; }
+</style>
+<h1>Preserve fonts and blank lines on document round trips</h1>
+<p id="summary">Running…</p>
+<ol id="results"></ol>
+<div><div contenteditable="true" id="editor"></div></div>
+<script src="../js/doc-html.js"></script>
+<script src="../js/editor-core.js"></script>
+<script>
+'use strict';
+(async function () {
+    let failed = 0;
+    function check(id, label, actual, expected) {
+        const item = document.createElement('li');
+        const ok = JSON.stringify(actual) === JSON.stringify(expected);
+        item.className = ok ? 'pass' : 'fail';
+        item.textContent = label;
+        if (!ok) {
+            item.textContent += ' | expected ' + JSON.stringify(expected) + ' | got ' + JSON.stringify(actual);
+            failed++;
+        }
+        document.getElementById('results').appendChild(item);
+    }
+    Editor.init(document.querySelector("#editor"));
+    const root = document.querySelector('#editor');
+    const one = (selector) => root.querySelector(selector);
+    const pair='<tr><td>A</td><td>B</td></tr>';
+    const round = html => { Editor.load(html);const saved=Editor.serialize();Editor.load(saved);return saved; };
+    round('<div style="font-family:Roboto Flex"><div style="font-family:Roboto Serif"><p><b style="font-family:Roboto Flex">A</b> B</p></div><p>C</p></div>');
+    check(9,'explicit return to base font inside a different family',getComputedStyle(one('b')).fontFamily.replaceAll('"',''),'Roboto Flex');
+    round('<table>\n<tbody>\n'+pair+'\n</tbody></table>');
+    check(10,'source indentation must not create visible lines',root.querySelectorAll(':scope > br').length,0);
+    round('<pre>\n\nCode</pre>');
+    check(11,'leading newline in a pre block survives reload',one('pre').textContent,'\nCode');
+    const v='<span style="color:red"><span style="font-weight:bold">X</span></span>';
+    const a=round('<p>'+v+v+'</p>');
+    check(12,'nested style canonicalization reaches a fixed point',[Editor.serialize()===a,root.textContent],[true,'XX']);
+
+    const saved = DocHtml.store('<table><tr><td><span style="font-family:Roboto Serif">X</span></td></tr></table>');
+    check('12b', 'font in a newly wrapped cell is stable on the next save',
+        [DocHtml.store(saved) === saved, saved.includes('Roboto Serif'), saved.includes('>X</p>')], [true,true,true]);
+    const n = document.querySelectorAll('#results li').length;
+    const summary = document.getElementById('summary');
+    summary.textContent = (n - failed) + ' passed, ' + failed + ' failed';
+    summary.dataset.failed = failed;
+})().catch(err => {
+    document.getElementById('summary').textContent = String(err);
+    throw err;
+});
+</script>
+</html>
